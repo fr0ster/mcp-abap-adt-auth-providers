@@ -18,8 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `readSafely`), for `rejected()` of every provider and for the renewal cause's `rfcKey`; such a
   logon is `system-refused` `rfc-failure` — "the RFC logon failed (RFC_ABAP_RUNTIME_FAILURE), not
   as a credential refusal" — and blames no credential. `RFC_LOGON_FAILURE` in either field is the
-  credential. Before, Basic, certificate and the other providers answered the same logon
-  "the logon failed (unknown error)".
+  credential. Before, the same logon read `unknown`: the providers that cannot renew (Basic,
+  certificate, SAML cookies, a fixed token) answered "the logon failed (unknown error)", and the
+  refreshable ones (the token providers, `TokenAuthProvider.from`) handed the renewal strategy
+  the reading `unknown` with no `rfcKey`, on which the shipped strategies renew — a new credential
+  the system then refused the same way. Now they stop on `not-credential` without a step.
+- A rejection is read once: its `at`, `status` and the error's `key` and `codeString` (for
+  `SncLogonProvider` also the message searched for a GSS code) are each read once, and the
+  reading, the refusal and the renewal cause are all built from that one read. Before, a value
+  that changed between reads could give a cause whose `rfcKey` contradicted its reading, or an
+  SNC `logon-refused` carrying another key than the one that was read as the credential.
 - `SncLogonProvider.rejected()` answers a rejection it cannot tell — no GSS code, no status, no
   allowlisted RFC key — `system-refused` `unknown` ("the logon failed (unknown error)"), as every
   other provider; `snc` `logon-refused` ("SNC logon refused") is now only a refused credential

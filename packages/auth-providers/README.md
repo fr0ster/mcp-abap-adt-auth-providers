@@ -912,10 +912,13 @@ A provider blames its credential only when the rejection says the credential
 was refused: status `401`, or the RFC SDK's `RFC_LOGON_FAILURE`. Anything else
 is answered with a neutral refusal that names only the status or the SDK key.
 The RFC key is the SDK error's `key` when it is on the allowlist, else its
-`codeString` (the SDK's name of its return code): an ABAP exception's `key`
-— `RFC_NO_AUTHORITY` for a user without `S_RFC` — is not on it, so such a
-logon reads `RFC_ABAP_RUNTIME_FAILURE` from `codeString`. The error's message
-reaches no refusal.
+`codeString` (the SDK's name of its return code) when that is on the
+allowlist too; with neither on it, the rejection has no RFC key. Each field
+is read once, and the reading, the refusal and the renewal cause all come
+from that one read. An ABAP exception's `key` — `RFC_NO_AUTHORITY` for a
+user without `S_RFC` — is not on the allowlist, so such a logon reads
+`RFC_ABAP_RUNTIME_FAILURE` from `codeString`. The error's message reaches no
+refusal.
 For a token provider this is a **reading** its renewal strategy receives
 (`cause.reading`: `credential`, `not-credential`, `unknown`): the shipped
 strategies stop on `not-credential` without a step and answer the neutral
