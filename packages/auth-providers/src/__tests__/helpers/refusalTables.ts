@@ -69,7 +69,8 @@ function rejectedTable(): string {
       facts: { status: status(404) },
     },
     'rfc-failure': {
-      rejection: 'another RFC key, e.g. `RFC_COMMUNICATION_FAILURE`',
+      rejection:
+        "another RFC key — the SDK's `key`, else its `codeString` — e.g. `RFC_COMMUNICATION_FAILURE`",
       facts: { rfcKey: 'RFC_COMMUNICATION_FAILURE' },
     },
     unknown: { rejection: 'neither a status nor a known key', facts: {} },
