@@ -914,7 +914,8 @@ is answered with a neutral refusal that names only the status or the SDK key.
 The RFC key is the SDK error's `key` when it is on the allowlist, else its
 `codeString` (the SDK's name of its return code) when that is on the
 allowlist too; with neither on it, the rejection has no RFC key. A status
-(an integer from 100 to 599) decides alone, and the error is then not read.
+(an integer from 100 to 599) decides alone, and the error is then not read —
+except by `SncLogonProvider`, which reads the error first for its GSS check.
 Each field is read at most once, and the reading, the refusal and the
 renewal cause all come from that one read. An ABAP exception's `key` — `RFC_NO_AUTHORITY` for a
 user without `S_RFC` — is not on the allowlist, so such a logon reads
