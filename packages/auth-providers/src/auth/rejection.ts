@@ -4,8 +4,9 @@
  *
  * A provider blames its credential, and a token provider renews, only when the
  * rejection says the credential was refused: a 401, or the RFC SDK's
- * RFC_LOGON_FAILURE. Anything else the system said — 403, a redirect, 5xx,
- * another status, another RFC key — is answered `system-refused` with its
+ * RFC_LOGON_FAILURE (its `key`, else its `codeString`: `rfcKeyOf`). Anything
+ * else the system said — 403, a redirect, 5xx, another status, another RFC
+ * key — is answered `system-refused` with its
  * `verdict`, the status or the allowlisted key, and the moment (`at`); nothing
  * is renewed: a new credential would be refused the same way. A rejection that
  * carries neither is `unknown`, and each provider decides what that means for
@@ -21,6 +22,7 @@ import type {
   IAuthRefusal,
   IAuthRejection,
   RenewalCause,
+  RfcKey,
 } from '@mcp-abap-adt/interfaces-auth';
 import { readSafely } from './knownCodes';
 
@@ -57,6 +59,21 @@ function fromStatus(status: number, at: Moment): RejectionReading {
   };
 }
 
+/**
+ * The RFC key of a rejection's error: the RFC SDK's `key` when it is on the
+ * allowlist, else its `codeString` when that is. For an error the system
+ * raised (an ABAP exception) `key` is the exception's name, which the
+ * allowlist may not hold (`RFC_NO_AUTHORITY`); `codeString` is the SDK's
+ * name of its return code, computed by the SDK itself. `error` is typed
+ * `unknown`: both fields read guarded.
+ */
+export function rfcKeyOf(error: unknown): RfcKey | undefined {
+  const key = readSafely(error, 'key');
+  if (isRfcKey(key)) return key;
+  const codeString = readSafely(error, 'codeString');
+  return isRfcKey(codeString) ? codeString : undefined;
+}
+
 export function readRejection(
   rejection: IAuthRejection | undefined,
 ): RejectionReading {
@@ -71,9 +88,8 @@ export function readRejection(
   ) {
     return fromStatus(status, at);
   }
-  // `error` is typed `unknown`: read guarded.
-  const key = readSafely(rejection?.error, 'key');
-  if (isRfcKey(key)) {
+  const key = rfcKeyOf(rejection?.error);
+  if (key !== undefined) {
     if (key === 'RFC_LOGON_FAILURE') return CREDENTIAL;
     return {
       verdict: 'not-credential',
@@ -103,14 +119,14 @@ export function rejectionCause(
     status !== undefined && Number.isInteger(status)
       ? httpStatus(status)
       : undefined;
-  const key = readSafely(rejection?.error, 'key');
+  const key = rfcKeyOf(rejection?.error);
   return Object.freeze({
     trigger: 'rejected',
     reading: read.verdict,
     ...(read.verdict === 'not-credential' ? { refusal: read.refusal } : {}),
     at: momentOf(rejection),
     ...(checked === undefined ? {} : { status: checked }),
-    ...(isRfcKey(key) ? { rfcKey: key } : {}),
+    ...(key === undefined ? {} : { rfcKey: key }),
   });
 }
 

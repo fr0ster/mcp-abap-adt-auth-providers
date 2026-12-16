@@ -31,7 +31,7 @@ import type { ILogger } from '@mcp-abap-adt/interfaces-utils';
 import { AuthProviderBase } from '../auth/AuthProviderBase';
 import { throwIfAborted, untilAborted } from '../auth/attempt';
 import { misconfigured } from '../auth/configuration';
-import { readRejection } from '../auth/rejection';
+import { readRejection, unknownRefusal } from '../auth/rejection';
 import { logQuietly } from '../auth/tokenRequest';
 import {
   DefaultSncLibraryLocator,
@@ -296,7 +296,9 @@ export class SncLogonProvider extends AuthProviderBase {
   /**
    * A GSS code in the error is explained first — the SDK reports SNC logon
    * failures as a communication failure. Without one, a status or an RFC key
-   * that is not about the credential gets the neutral words (rule 5).
+   * that is not about the credential gets the neutral words (rule 5); "SNC
+   * logon refused" only when the credential was refused; a rejection that
+   * cannot be told is `system-refused` `unknown`, as for every provider.
    */
   protected onRejected(rejection: IAuthRejection): AuthOutcome {
     const context = {
@@ -311,6 +313,9 @@ export class SncLogonProvider extends AuthProviderBase {
     const read = readRejection(rejection);
     if (read.verdict === 'not-credential') {
       return { ok: false, refusal: read.refusal };
+    }
+    if (read.verdict === 'unknown') {
+      return { ok: false, refusal: unknownRefusal(rejection) };
     }
     return { ok: false, refusal: sncRefusal(error, context) };
   }
