@@ -936,7 +936,9 @@ refusal, so nothing is renewed; a strategy of your own may renew anyway (see
 
 `SncLogonProvider` explains a GSS code in the error first (`A2200019`,
 `SNCERR_INIT`) — the SDK reports SNC logon failures as a communication
-failure — and otherwise answers the same way.
+failure. After it, a refused credential (`RFC_LOGON_FAILURE`, a `401`) is
+`snc` `logon-refused` ("SNC logon refused"), and every other row answers as
+the table says — a rejection it cannot tell is `system-refused` `unknown`.
 
 The token providers also implement `IRefreshableTokenProvider` —
 `ITokenProvider` plus `refreshTokens()` — for the broker's token API:
