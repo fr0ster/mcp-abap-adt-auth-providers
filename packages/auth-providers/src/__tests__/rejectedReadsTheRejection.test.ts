@@ -17,6 +17,7 @@ import {
   matchText,
 } from './helpers/expectations';
 import { minted } from './helpers/minted';
+import { noAuthorityError } from './helpers/rfcErrors';
 import { recordingTargets } from './helpers/targets';
 import { fakeSystem, peLibrary } from './snc/fakeSystem';
 
@@ -33,6 +34,12 @@ const network: IAuthRejection = {
   error: { key: 'RFC_COMMUNICATION_FAILURE', message: 'partner not reached' },
 };
 const unknownLogon: IAuthRejection = { at: 'logon', error: new Error('?') };
+/** #490: the RFC key read from `codeString` when `key` is off the allowlist. */
+const noAuthority: IAuthRejection = { at: 'logon', error: noAuthorityError() };
+const logonRefusedByCode: IAuthRejection = {
+  at: 'logon',
+  error: { key: 'SOME_ABAP_EXCEPTION', codeString: 'RFC_LOGON_FAILURE' },
+};
 
 const refusal = async (p: IAuthProvider, r: IAuthRejection) => {
   const outcome = await p.rejected(r);
@@ -79,6 +86,7 @@ for (const [caseIndex, caseRow] of (
       for (const [caseIndex, caseRow] of cases([
         ['401', r401],
         ['RFC_LOGON_FAILURE', logonRefused],
+        ['codeString RFC_LOGON_FAILURE', logonRefusedByCode],
       ]).entries()) {
         const [_, r] = caseRow;
         it(caseTitle('%s → its own refusal', caseRow, caseIndex), async () => {
@@ -91,6 +99,11 @@ for (const [caseIndex, caseRow] of (
         ['302', r302, /redirected .* \(302\)/],
         ['503', r503, /failed \(503\), not the credential/],
         ['a network failure', network, /RFC_COMMUNICATION_FAILURE/],
+        [
+          'no RFC authorization',
+          noAuthority,
+          /^the RFC logon failed \(RFC_ABAP_RUNTIME_FAILURE\), not as a credential refusal$/,
+        ],
         [
           'an unknown logon failure',
           unknownLogon,
@@ -124,6 +137,7 @@ describe('TokenAuthProvider.from renews only a refused credential', () => {
   for (const [caseIndex, caseRow] of cases([
     ['401', r401],
     ['RFC_LOGON_FAILURE', logonRefused],
+    ['codeString RFC_LOGON_FAILURE', logonRefusedByCode],
     ['an unknown logon failure', unknownLogon],
   ]).entries()) {
     const [_, r] = caseRow;
@@ -140,6 +154,7 @@ describe('TokenAuthProvider.from renews only a refused credential', () => {
     ['302', r302],
     ['503', r503],
     ['a network failure', network],
+    ['no RFC authorization', noAuthority],
   ]).entries()) {
     const [_, r] = caseRow;
     it(
@@ -194,6 +209,7 @@ describe('BaseTokenProvider renews only a refused credential', () => {
   for (const [caseIndex, caseRow] of cases([
     ['401', r401],
     ['RFC_LOGON_FAILURE', logonRefused],
+    ['codeString RFC_LOGON_FAILURE', logonRefusedByCode],
     ['an unknown logon failure', unknownLogon],
   ]).entries()) {
     const [_, r] = caseRow;
@@ -210,6 +226,7 @@ describe('BaseTokenProvider renews only a refused credential', () => {
     ['302', r302, /redirected/],
     ['503', r503, /failed \(503\)/],
     ['a network failure', network, /RFC_COMMUNICATION_FAILURE/],
+    ['no RFC authorization', noAuthority, /RFC_ABAP_RUNTIME_FAILURE/],
   ]).entries()) {
     const [_, r, reason] = caseRow;
     it(
@@ -226,7 +243,7 @@ describe('BaseTokenProvider renews only a refused credential', () => {
   }
 });
 
-describe('SncLogonProvider leaves a status that is not about the logon to the neutral words', () => {
+describe('SncLogonProvider leaves a rejection that is not about the logon to the neutral words', () => {
   const SLC =
     'C:\\Program Files\\SAP\\FrontEnd\\SecureLogin\\lib\\sapcrypto.dll';
   const system = fakeSystem({
@@ -248,6 +265,30 @@ describe('SncLogonProvider leaves a status that is not about the logon to the ne
     matchText(got?.reason, /not authorized \(403\)/);
   });
 
+  it('no RFC authorization at logon (#490) → system-refused rfc-failure, not an SNC one', async () => {
+    const error = minted(await refusal(make(), noAuthority));
+    assert.equal(error.kind, 'system-refused');
+    assert.deepEqual(error.facts, {
+      verdict: 'rfc-failure',
+      rfcKey: 'RFC_ABAP_RUNTIME_FAILURE',
+      at: 'logon',
+    });
+    assert.equal(blamesCredential(error), false);
+  });
+
+  it('an unknown logon failure → system-refused unknown, as every provider', async () => {
+    const error = minted(await refusal(make(), unknownLogon));
+    assert.equal(error.kind, 'system-refused');
+    assert.deepEqual(error.facts, { verdict: 'unknown', at: 'logon' });
+    assert.equal(blamesCredential(error), false);
+  });
+
+  it('codeString RFC_LOGON_FAILURE → SNC logon refused', async () => {
+    const error = minted(await refusal(make(), logonRefusedByCode));
+    assert.equal(error.kind, 'snc');
+    assert.equal(error.reason, 'SNC logon refused (RFC_LOGON_FAILURE)');
+  });
+
   it('a GSS code in a communication failure is still explained', async () => {
     const got = await refusal(make(), {
       at: 'logon',
@@ -267,6 +308,14 @@ describe('SncLogonProvider leaves a status that is not about the logon to the ne
 describe('a neutral refusal is system-refused and never blames the credential', () => {
   const providers: ReadonlyArray<readonly [string, () => IAuthProvider]> = [
     ['basic', () => new surface.BasicAuthProvider('u', 'p')],
+    [
+      'certificate',
+      () =>
+        new surface.CertificateAuthProvider(
+          { load: async () => ({ cert: 'C', key: 'K' }) },
+          { url: 'https://h', authType: 'certificate' },
+        ),
+    ],
     ['saml cookies', () => new surface.SamlAuthProvider('MYSAPSSO2=x')],
     ['token fixed', () => surface.TokenAuthProvider.fixed('t')],
     [
@@ -283,6 +332,7 @@ describe('a neutral refusal is system-refused and never blames the credential', 
           ['302', r302, 'redirected'],
           ['503', r503, 'system-failed'],
           ['a network failure', network, 'rfc-failure'],
+          ['no RFC authorization', noAuthority, 'rfc-failure'],
         ] as const
       ).map(([what, r, verdict]) => [name, what, make, r, verdict] as const),
     )
