@@ -68,24 +68,40 @@ function rfcKeyOf(error: unknown): RfcKey | undefined {
   return isRfcKey(codeString) ? codeString : undefined;
 }
 
-/** The snapshot of the parts of a rejection, each already read once. */
+/** The status range rule: an integer HTTP status decides the verdict alone. */
+function decidingStatus(status: number | undefined): status is number {
+  return (
+    status !== undefined &&
+    Number.isInteger(status) &&
+    status >= 100 &&
+    status <= 599
+  );
+}
+
+/**
+ * The snapshot of the parts of a rejection, each read once. A status that
+ * decides the verdict is read first and alone: the error (`error()`) is then
+ * not read at all, so nothing in it — not even a throw — changes what the
+ * status decided, as before 8.0.2. Otherwise the error is read once, for its
+ * RFC key.
+ */
 export function factsOf(
   at: IAuthRejection['at'] | undefined,
   status: number | undefined,
-  error: unknown,
+  error: () => unknown,
 ): RejectionFacts {
   return Object.freeze({
     at: at === 'request' ? 'request' : 'logon',
     status,
-    rfcKey: rfcKeyOf(error),
+    rfcKey: decidingStatus(status) ? undefined : rfcKeyOf(error()),
   });
 }
 
-/** The snapshot of a rejection: each field read once. */
+/** The snapshot of a rejection: each field read at most once. */
 export function rejectionFacts(
   rejection: IAuthRejection | undefined,
 ): RejectionFacts {
-  return factsOf(rejection?.at, rejection?.status, rejection?.error);
+  return factsOf(rejection?.at, rejection?.status, () => rejection?.error);
 }
 
 function fromStatus(status: number, at: Moment): RejectionReading {
@@ -109,15 +125,7 @@ function fromStatus(status: number, at: Moment): RejectionReading {
 /** Rule 5's reading of a snapshot. */
 export function readFacts(facts: RejectionFacts): RejectionReading {
   const { at, status, rfcKey } = facts;
-  // The status range rule: an integer HTTP status, else none.
-  if (
-    status !== undefined &&
-    Number.isInteger(status) &&
-    status >= 100 &&
-    status <= 599
-  ) {
-    return fromStatus(status, at);
-  }
+  if (decidingStatus(status)) return fromStatus(status, at);
   if (rfcKey !== undefined) {
     if (rfcKey === 'RFC_LOGON_FAILURE') return CREDENTIAL;
     return {

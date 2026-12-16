@@ -305,13 +305,14 @@ export class SncLogonProvider extends AuthProviderBase {
       secureLoginClient: this.secureLoginClient,
       explained: this.explained,
     };
-    // One snapshot: the rejection's fields read once, the error's `key`,
-    // `codeString` and message (`unknown`, read safely) each at most once;
-    // every answer below is built from what was read here.
-    const { at, status, error } = rejection;
-    const facts = factsOf(at, status, error);
+    // Each read once, in this order: the error, its message for a GSS code
+    // (which answers first, before anything else of the error is read),
+    // then the snapshot — `key` and `codeString` (`unknown`, read safely)
+    // only when no status decides. Every answer below is built from these.
+    const error = rejection.error;
     const cause = sncCause(error, context);
     if (cause) return { ok: false, refusal: cause };
+    const facts = factsOf(rejection.at, rejection.status, () => error);
     const read = readFacts(facts);
     if (read.verdict === 'not-credential') {
       return { ok: false, refusal: read.refusal };
