@@ -22,6 +22,7 @@ import {
 } from '@mcp-abap-adt/auth-errors';
 import type {
   AuthOutcome,
+  IAuthRejection,
   ILogonTarget,
   IRequestTarget,
 } from '@mcp-abap-adt/interfaces-auth';
@@ -40,7 +41,11 @@ import {
 } from '../helpers/expectations';
 import { configurationOf, mintedRefusal } from '../helpers/minted';
 import { PACKAGE_ROOT } from '../helpers/packagePaths';
-import { NO_AUTHORITY_TEXT, noAuthorityError } from '../helpers/rfcErrors';
+import {
+  flipping,
+  NO_AUTHORITY_TEXT,
+  noAuthorityError,
+} from '../helpers/rfcErrors';
 import { recordingTargets } from '../helpers/targets';
 import { fakeSystem, peLibrary } from './fakeSystem';
 
@@ -274,6 +279,60 @@ describe('SNC logon refused', () => {
     assert.deepEqual(refused.facts, { problem: 'logon-refused' });
     assert.equal(refused.reason, 'SNC logon refused');
     notContains(JSON.stringify(refused), MARKER);
+  });
+});
+
+describe('SNC reads a rejection once', () => {
+  it('a key and a message that change on the second read: the refusal is built from the first', async () => {
+    const p = snc(machine());
+    await p.prepare();
+    const error = flipping({
+      key: ['RFC_LOGON_FAILURE', 'RFC_COMMUNICATION_FAILURE'],
+      message: ['no GSS code here', 'GSS-API(min): A2200019'],
+    });
+    const refused = mintedRefusal(
+      await p.rejected({ at: 'logon', error: error.value }),
+    );
+    matchObject(refused, {
+      kind: 'snc',
+      facts: { problem: 'logon-refused', rfcKey: 'RFC_LOGON_FAILURE' },
+      reason: 'SNC logon refused (RFC_LOGON_FAILURE)',
+    });
+    assert.deepEqual(error.reads, { key: 1, message: 1 });
+  });
+  it('a codeString that changes on the second read: one read of each field', async () => {
+    const p = snc(machine());
+    await p.prepare();
+    const error = flipping({
+      key: ['SOME_ABAP_EXCEPTION', 'RFC_COMMUNICATION_FAILURE'],
+      codeString: ['RFC_LOGON_FAILURE', 'RFC_CLOSED'],
+      message: ['no GSS code here', 'SNCERR_INIT'],
+    });
+    const refused = mintedRefusal(
+      await p.rejected({ at: 'logon', error: error.value }),
+    );
+    matchObject(refused, {
+      kind: 'snc',
+      facts: { problem: 'logon-refused', rfcKey: 'RFC_LOGON_FAILURE' },
+    });
+    assert.deepEqual(error.reads, { key: 1, codeString: 1, message: 1 });
+  });
+  it('an unknown rejection whose key changes afterwards stays unknown, at the moment first read', async () => {
+    const p = snc(machine());
+    await p.prepare();
+    const error = flipping({ key: ['SECRET_KEY', 'RFC_LOGON_FAILURE'] });
+    const rejection = flipping({
+      at: ['logon', 'request'],
+      status: [undefined, 401],
+      error: [error.value],
+    });
+    const refused = mintedRefusal(
+      await p.rejected(rejection.value as unknown as IAuthRejection),
+    );
+    assert.equal(refused.kind, 'system-refused');
+    assert.deepEqual(refused.facts, { verdict: 'unknown', at: 'logon' });
+    assert.deepEqual(rejection.reads, { at: 1, status: 1, error: 1 });
+    matchObject(error.reads, { key: 1 });
   });
 });
 

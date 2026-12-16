@@ -21,7 +21,7 @@ import {
   notContains,
 } from '../helpers/expectations';
 import { minted, mintedRefusal } from '../helpers/minted';
-import { noAuthorityError } from '../helpers/rfcErrors';
+import { flipping, noAuthorityError } from '../helpers/rfcErrors';
 
 /** Every rendering of a refusal a consumer may print or log. */
 function renderings(refusal: IAuthRefusal): string[] {
@@ -250,5 +250,68 @@ describe('readRejection — only a refused credential is the credential', () => 
     for (const status of [302, 403, 404, 503]) {
       assert.doesNotMatch(JSON.stringify(readRejection(at(status))), /SECRET/);
     }
+  });
+});
+
+describe('a rejection is read once: the reading and the cause agree', () => {
+  it('a key that changes on the second read: the cause names the key the reading used', () => {
+    const error = flipping({
+      key: ['RFC_COMMUNICATION_FAILURE', 'RFC_LOGON_FAILURE'],
+    });
+    const cause = rejectionCause({ at: 'logon', error: error.value });
+    matchObject(cause, { reading: 'not-credential' });
+    matchObject(cause, {
+      rfcKey: 'RFC_COMMUNICATION_FAILURE',
+      refusal: { facts: { rfcKey: 'RFC_COMMUNICATION_FAILURE' } },
+    });
+    assert.deepEqual(error.reads, { key: 1 });
+  });
+
+  it('a refused credential stays refused when the key changes afterwards', () => {
+    const error = flipping({
+      key: ['RFC_LOGON_FAILURE', 'RFC_COMMUNICATION_FAILURE'],
+    });
+    matchObject(rejectionCause({ at: 'logon', error: error.value }), {
+      reading: 'credential',
+      rfcKey: 'RFC_LOGON_FAILURE',
+    });
+    assert.deepEqual(error.reads, { key: 1 });
+  });
+
+  it('a codeString that changes on the second read: one read of each field', () => {
+    const error = flipping({
+      key: ['RFC_NO_AUTHORITY', 'RFC_LOGON_FAILURE'],
+      codeString: ['RFC_ABAP_RUNTIME_FAILURE', 'RFC_LOGON_FAILURE'],
+    });
+    const cause = rejectionCause({ at: 'logon', error: error.value });
+    matchObject(cause, { reading: 'not-credential' });
+    matchObject(cause, {
+      rfcKey: 'RFC_ABAP_RUNTIME_FAILURE',
+      refusal: { facts: { rfcKey: 'RFC_ABAP_RUNTIME_FAILURE' } },
+    });
+    assert.deepEqual(error.reads, { key: 1, codeString: 1 });
+  });
+
+  it('the moment and the status are read once too, in the cause and in refuseFor', () => {
+    const forCause = flipping({ at: ['logon', 'request'], status: [403, 401] });
+    const cause = rejectionCause(forCause.value as unknown as IAuthRejection);
+    matchObject(cause, {
+      reading: 'not-credential',
+      at: 'logon',
+      status: 403,
+      refusal: { facts: { verdict: 'not-authorized', at: 'logon' } },
+    });
+    assert.deepEqual(forCause.reads, { at: 1, status: 1 });
+
+    const forRefusal = flipping({
+      at: ['logon', 'request'],
+      status: [401, 403],
+    });
+    const refused = mintedRefusal(
+      refuseFor(forRefusal.value as unknown as IAuthRejection, 'user-password'),
+    );
+    assert.equal(refused.kind, 'credential-refused');
+    matchObject(refused.facts, { at: 'logon' });
+    assert.deepEqual(forRefusal.reads, { at: 1, status: 1 });
   });
 });

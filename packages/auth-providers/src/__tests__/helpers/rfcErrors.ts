@@ -16,3 +16,28 @@ export const noAuthorityError = (): Record<string, unknown> => ({
   key: 'RFC_NO_AUTHORITY',
   message: NO_AUTHORITY_TEXT,
 });
+
+/**
+ * An object whose every field answers the next of its values on each read
+ * (the last one from then on), and counts the reads: a reader that reads a
+ * field twice sees two different values, and the count shows it.
+ */
+export function flipping(values: Record<string, readonly unknown[]>): {
+  readonly value: Record<string, unknown>;
+  readonly reads: Record<string, number>;
+} {
+  const reads: Record<string, number> = {};
+  const value: Record<string, unknown> = {};
+  for (const [name, answers] of Object.entries(values)) {
+    reads[name] = 0;
+    Object.defineProperty(value, name, {
+      enumerable: true,
+      get: () => {
+        const n = reads[name] ?? 0;
+        reads[name] = n + 1;
+        return answers[Math.min(n, answers.length - 1)];
+      },
+    });
+  }
+  return { value, reads };
+}
