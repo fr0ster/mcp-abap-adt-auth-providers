@@ -19,13 +19,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   logon is `system-refused` `rfc-failure` — "the RFC logon failed (RFC_ABAP_RUNTIME_FAILURE), not
   as a credential refusal" — and blames no credential. `RFC_LOGON_FAILURE` in either field is the
   credential. Before, the same logon read `unknown`: the providers that cannot renew (Basic,
-  certificate, SAML cookies, a fixed token) answered "the logon failed (unknown error)", and the
-  refreshable ones (the token providers, `TokenAuthProvider.from`) handed the renewal strategy
-  the reading `unknown` with no `rfcKey`, on which the shipped strategies renew — a new credential
-  the system then refused the same way. Now they stop on `not-credential` without a step.
-- A rejection is read once: its `at`, `status` and the error's `key` and `codeString` (for
-  `SncLogonProvider` also the message searched for a GSS code) are each read once, and the
-  reading, the refusal and the renewal cause are all built from that one read. Before, a value
+  certificate, SAML cookies, a fixed token) answered "the logon failed (unknown error)";
+  `TokenAuthProvider.from` called its `refreshToken()` directly, as for any rejection it cannot
+  tell; and the token providers (`BaseTokenProvider`) handed their renewal strategy the reading
+  `unknown` with no `rfcKey`, on which the shipped strategies renew. Either renewal brought a new
+  credential the system then refused the same way. Now both answer the neutral refusal:
+  `TokenAuthProvider.from` without calling `refreshToken()`, the token providers with the
+  reading `not-credential`, on which the shipped strategies stop without a step.
+- A rejection is read once: its `at`, `status` and the error's `key` and `codeString` are each
+  read at most once, and the reading, the refusal and the renewal cause are all built from that
+  one read. A status that decides the verdict (an integer from 100 to 599) is read before the
+  error and alone: the error is then not read, as before, so a throwing `error` getter does not
+  change a `401` or a `403`; the renewal cause then carries no `rfcKey` (before, it also named
+  an allowlisted key found beside a status). `SncLogonProvider` reads
+  the error's message for a GSS code first, and only then `key` and `codeString`. Before, a value
   that changed between reads could give a cause whose `rfcKey` contradicted its reading, or an
   SNC `logon-refused` carrying another key than the one that was read as the credential.
 - `SncLogonProvider.rejected()` answers a rejection it cannot tell — no GSS code, no status, no
