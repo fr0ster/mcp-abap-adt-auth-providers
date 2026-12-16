@@ -282,6 +282,78 @@ describe('SNC logon refused', () => {
   });
 });
 
+describe('SNC reads the message for a GSS code before anything else of the error', () => {
+  /**
+   * An error whose `key` getter rewrites the message, and whose message
+   * getter rewrites the key: what each answers depends on the order of the
+   * reads. Counts every read.
+   */
+  const entangled = (state: { message: string; key: string }) => {
+    const reads = { message: 0, key: 0, codeString: 0 };
+    const error = {
+      get message(): string {
+        reads.message += 1;
+        const now = state.message;
+        state.key = 'RFC_LOGON_FAILURE';
+        return now;
+      },
+      get key(): string {
+        reads.key += 1;
+        const now = state.key;
+        state.message = 'GSS-API(min): A2200019';
+        return now;
+      },
+      get codeString(): string {
+        reads.codeString += 1;
+        return 'X';
+      },
+    };
+    return { error, reads };
+  };
+
+  it('a GSS code in the message wins though reading the key would erase it, and the key is not read', async () => {
+    const p = snc(machine());
+    await p.prepare();
+    const state = {
+      message: 'GSS-API(min): A2200019:Operation aborted by user',
+      key: 'RFC_COMMUNICATION_FAILURE',
+    };
+    // Reading the key would replace the message — after the GSS check.
+    const { error, reads } = entangled(state);
+    Object.defineProperty(error, 'key', {
+      get: () => {
+        reads.key += 1;
+        state.message = 'no GSS code';
+        return state.key;
+      },
+    });
+    const refused = mintedRefusal(await p.rejected({ at: 'logon', error }));
+    matchObject(refused, {
+      kind: 'snc',
+      facts: { problem: 'no-credential' },
+      reason: 'the SNC library has no credential to present (A2200019)',
+    });
+    assert.deepEqual(reads, { message: 1, key: 0, codeString: 0 });
+  });
+
+  it('reading the message changes the key: the key is read after it, once', async () => {
+    const p = snc(machine());
+    await p.prepare();
+    const { error, reads } = entangled({
+      message: 'no GSS code',
+      key: 'RFC_COMMUNICATION_FAILURE',
+    });
+    // The message getter sets the key to RFC_LOGON_FAILURE; the key getter
+    // would add a GSS code to the message, which is not read again.
+    const refused = mintedRefusal(await p.rejected({ at: 'logon', error }));
+    matchObject(refused, {
+      kind: 'snc',
+      facts: { problem: 'logon-refused', rfcKey: 'RFC_LOGON_FAILURE' },
+    });
+    assert.deepEqual(reads, { message: 1, key: 1, codeString: 0 });
+  });
+});
+
 describe('SNC reads a rejection once', () => {
   it('a key and a message that change on the second read: the refusal is built from the first', async () => {
     const p = snc(machine());

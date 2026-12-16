@@ -371,3 +371,104 @@ describe('a neutral refusal is system-refused and never blames the credential', 
     );
   }
 });
+
+describe('a status decides alone: the error is not read, so a throwing error getter changes nothing', () => {
+  /** A rejection whose `error` getter throws, and counts its reads. */
+  const withThrowingError = (status: number) => {
+    const reads = { error: 0 };
+    const rejection = { at: 'request', status };
+    Object.defineProperty(rejection, 'error', {
+      enumerable: true,
+      get: () => {
+        reads.error += 1;
+        throw new Error('SECRET');
+      },
+    });
+    return { rejection: rejection as unknown as IAuthRejection, reads };
+  };
+  const neutralRows = [
+    [403, 'not-authorized'],
+    [302, 'redirected'],
+    [503, 'system-failed'],
+  ] as const;
+
+  const fixed: ReadonlyArray<readonly [string, () => IAuthProvider, string]> = [
+    [
+      'basic',
+      () => new surface.BasicAuthProvider('u', 'p'),
+      'the user or password was refused',
+    ],
+    [
+      'certificate',
+      () =>
+        new surface.CertificateAuthProvider(
+          { load: async () => ({ cert: 'C', key: 'K' }) },
+          { url: 'https://h', authType: 'certificate' },
+        ),
+      'the client certificate was refused',
+    ],
+    [
+      'saml cookies',
+      () => new surface.SamlAuthProvider('MYSAPSSO2=x'),
+      'the SAML session was refused or has expired',
+    ],
+    [
+      'token fixed',
+      () => surface.TokenAuthProvider.fixed('t'),
+      'the token was refused',
+    ],
+  ];
+  for (const [name, make, blame] of fixed) {
+    it(`${name}: 401 → its own refusal; 403, 302, 503 → system-refused`, async () => {
+      const refused = withThrowingError(401);
+      assert.equal((await refusal(make(), refused.rejection))?.reason, blame);
+      assert.equal(refused.reads.error, 0);
+      for (const [status, verdict] of neutralRows) {
+        const neutral = withThrowingError(status);
+        const error = minted(await refusal(make(), neutral.rejection));
+        assert.equal(error.kind, 'system-refused');
+        assert.deepEqual(error.facts, { verdict, status, at: 'request' });
+        assert.equal(neutral.reads.error, 0);
+      }
+    });
+  }
+
+  it('TokenAuthProvider.from: 401 renews; 403, 302, 503 → system-refused, no renewal', async () => {
+    const refreshToken = mock.fn(async () => 'NEW');
+    const p = surface.TokenAuthProvider.from({
+      getToken: async () => 'OLD',
+      refreshToken,
+    });
+    await p.authorize(recordingTargets().requestTarget);
+    const renewed = withThrowingError(401);
+    assert.deepEqual(await p.rejected(renewed.rejection), { ok: true });
+    assert.equal(refreshToken.mock.callCount(), 1);
+    assert.equal(renewed.reads.error, 0);
+    for (const [status, verdict] of neutralRows) {
+      const neutral = withThrowingError(status);
+      const error = minted(await refusal(p, neutral.rejection));
+      assert.deepEqual(error.facts, { verdict, status, at: 'request' });
+      assert.equal(neutral.reads.error, 0);
+    }
+    assert.equal(refreshToken.mock.callCount(), 1);
+  });
+
+  it('a token provider: 401 renews; 403, 302, 503 → system-refused, no renewal', async () => {
+    const p = new CountingTokenProvider({ renewal: refreshThenLogin() });
+    await p.authorize(recordingTargets().requestTarget);
+    const renewed = withThrowingError(401);
+    assert.deepEqual(await p.rejected(renewed.rejection), { ok: true });
+    assert.equal(p.refresh.mock.callCount(), 1);
+    assert.equal(renewed.reads.error, 0);
+    for (const [status, verdict] of neutralRows) {
+      // A fresh provider: a rejection of the token a renewal replaced is Ok.
+      const fresh = new CountingTokenProvider({ renewal: refreshThenLogin() });
+      await fresh.authorize(recordingTargets().requestTarget);
+      const neutral = withThrowingError(status);
+      const error = minted(await refusal(fresh, neutral.rejection));
+      assert.deepEqual(error.facts, { verdict, status, at: 'request' });
+      assert.equal(neutral.reads.error, 0);
+      assert.equal(fresh.refresh.mock.callCount(), 0);
+    }
+  });
+});
