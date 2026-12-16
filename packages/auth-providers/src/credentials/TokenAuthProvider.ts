@@ -6,7 +6,7 @@ import type {
   ITokenRefresher,
 } from '@mcp-abap-adt/interfaces-auth';
 import { AuthProviderBase } from '../auth/AuthProviderBase';
-import { momentOf, readRejection, unknownRefusal } from '../auth/rejection';
+import { readFacts, rejectionFacts, unknownAt } from '../auth/rejection';
 
 /**
  * A token that comes from outside this package — a fixed string, or the
@@ -58,7 +58,8 @@ export class TokenAuthProvider extends AuthProviderBase {
 
   /** Renews only a refused credential, or one the rejection cannot tell. */
   protected async onRejected(rejection: IAuthRejection): Promise<AuthOutcome> {
-    const read = readRejection(rejection);
+    const facts = rejectionFacts(rejection);
+    const read = readFacts(facts);
     if (read.verdict === 'not-credential') {
       return { ok: false, refusal: read.refusal };
     }
@@ -69,10 +70,10 @@ export class TokenAuthProvider extends AuthProviderBase {
             ok: false,
             refusal: authError['credential-refused']({
               credential: 'token',
-              at: momentOf(rejection),
+              at: facts.at,
             }),
           }
-        : { ok: false, refusal: unknownRefusal(rejection) };
+        : { ok: false, refusal: unknownAt(facts.at) };
     }
     const renewed = await renew();
     if (this.presented !== undefined && renewed === this.presented) {

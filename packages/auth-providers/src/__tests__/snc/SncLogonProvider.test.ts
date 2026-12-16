@@ -459,6 +459,7 @@ describe('rejected', () => {
         refusal: { reason: 'SNC logon refused (RFC_LOGON_FAILURE)' },
       },
     );
+    // A rejection that cannot be told is not an SNC refusal (#490).
     assert.deepEqual(
       wordsOf(
         await p.rejected({
@@ -466,7 +467,10 @@ describe('rejected', () => {
           error: { key: 'SECRET_TOKEN_KEY', message: 'x' },
         }),
       ),
-      { ok: false, refusal: { reason: 'SNC logon refused' } },
+      {
+        ok: false,
+        refusal: { reason: 'the logon failed (unknown error)' },
+      },
     );
     assert.deepEqual(
       wordsOf(
@@ -475,7 +479,31 @@ describe('rejected', () => {
           error: new Error('SECRET-IN-MESSAGE'),
         }),
       ),
-      { ok: false, refusal: { reason: 'SNC logon refused' } },
+      {
+        ok: false,
+        refusal: { reason: 'the logon failed (unknown error)' },
+      },
+    );
+  });
+  it('a GSS code is explained before the key or codeString is read', async () => {
+    const p = snc(machine());
+    await p.prepare();
+    matchObject(
+      await p.rejected({
+        at: 'logon',
+        error: {
+          key: 'SOME_ABAP_EXCEPTION',
+          codeString: 'RFC_LOGON_FAILURE',
+          message:
+            'GSS-API(min): A2200019:Operation aborted by user or application',
+        },
+      }),
+      {
+        ok: false,
+        refusal: {
+          reason: 'the SNC library has no credential to present (A2200019)',
+        },
+      },
     );
   });
 });

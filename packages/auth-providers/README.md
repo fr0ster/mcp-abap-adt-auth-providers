@@ -751,10 +751,12 @@ error text (never returned; only fixed wording and an allowlisted key go out):
   library (`<archs>`) as its SNC library (SNCERR_INIT)", the path in
   `error.diagnostics.library`, no hint — usually the architecture mismatch
   above, if a mismatched library somehow reached this point.
-- `RFC_LOGON_FAILURE`, or a rejection with neither a status nor an RFC key —
-  variant `logon-refused`; reason "SNC logon refused", plus the key in
-  parentheses (and as `facts.rfcKey`) when there is one — never the
-  underlying message or object.
+- `RFC_LOGON_FAILURE` (or a `401`) — variant `logon-refused`; reason "SNC
+  logon refused", plus the key in parentheses (and as `facts.rfcKey`) when
+  there is one — never the underlying message or object.
+- a rejection with neither a status nor an allowlisted RFC key — the neutral
+  `system-refused` `unknown` ("the logon failed (unknown error)"), as for
+  every provider; since 8.0.2, not "SNC logon refused".
 - any other status or allowlisted RFC key (`RFC_CLOSED`,
   `RFC_COMMUNICATION_FAILURE`, …) — the neutral `system-refused` /
   `rfc-failure` of rule 5, not an `snc` refusal. Measured 2026-10-07
@@ -909,6 +911,16 @@ const provider = AuthorizationCodeProvider.inBrowser({
 A provider blames its credential only when the rejection says the credential
 was refused: status `401`, or the RFC SDK's `RFC_LOGON_FAILURE`. Anything else
 is answered with a neutral refusal that names only the status or the SDK key.
+The RFC key is the SDK error's `key` when it is on the allowlist, else its
+`codeString` (the SDK's name of its return code) when that is on the
+allowlist too; with neither on it, the rejection has no RFC key. A status
+(an integer from 100 to 599) decides alone, and the error is then not read —
+except by `SncLogonProvider`, which reads the error first for its GSS check.
+Each field is read at most once, and the reading, the refusal and the
+renewal cause all come from that one read. An ABAP exception's `key` — `RFC_NO_AUTHORITY` for a
+user without `S_RFC` — is not on the allowlist, so such a logon reads
+`RFC_ABAP_RUNTIME_FAILURE` from `codeString`. The error's message reaches no
+refusal.
 For a token provider this is a **reading** its renewal strategy receives
 (`cause.reading`: `credential`, `not-credential`, `unknown`): the shipped
 strategies stop on `not-credential` without a step and answer the neutral
@@ -923,13 +935,15 @@ refusal, so nothing is renewed; a strategy of your own may renew anyway (see
 | `3xx`, e.g. `302` | `system-refused` `redirected` | "the system redirected instead of accepting the credential (302)" — "the service may require another logon procedure (single sign-on, an identity provider)" | the same, no renewal |
 | `5xx`, e.g. `503` | `system-refused` `system-failed` | "the system failed (503), not the credential" — "try again later" | the same, no renewal |
 | any other status, e.g. `404` | `system-refused` `other-status` | "the system answered 404, which is not a credential refusal" | the same, no renewal |
-| another RFC key, e.g. `RFC_COMMUNICATION_FAILURE` | `system-refused` `rfc-failure` | at a logon "the RFC logon failed (RFC_COMMUNICATION_FAILURE), not as a credential refusal"; at a request "the RFC call failed (RFC_COMMUNICATION_FAILURE), not as a credential refusal" | the same, no renewal |
+| another RFC key — the SDK's `key`, else its `codeString` — e.g. `RFC_COMMUNICATION_FAILURE` | `system-refused` `rfc-failure` | at a logon "the RFC logon failed (RFC_COMMUNICATION_FAILURE), not as a credential refusal"; at a request "the RFC call failed (RFC_COMMUNICATION_FAILURE), not as a credential refusal" | the same, no renewal |
 | neither a status nor a known key | `system-refused` `unknown` | at a logon "the logon failed (unknown error)"; at a request "the request was refused (unknown error)" | one renewal — the rejection cannot tell |
 <!-- /generated:refusal-table rejected -->
 
 `SncLogonProvider` explains a GSS code in the error first (`A2200019`,
 `SNCERR_INIT`) — the SDK reports SNC logon failures as a communication
-failure — and otherwise answers the same way.
+failure. After it, a refused credential (`RFC_LOGON_FAILURE`, a `401`) is
+`snc` `logon-refused` ("SNC logon refused"), and every other row answers as
+the table says — a rejection it cannot tell is `system-refused` `unknown`.
 
 The token providers also implement `IRefreshableTokenProvider` —
 `ITokenProvider` plus `refreshTokens()` — for the broker's token API:

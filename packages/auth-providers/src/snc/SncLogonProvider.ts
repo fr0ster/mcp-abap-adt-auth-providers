@@ -31,7 +31,7 @@ import type { ILogger } from '@mcp-abap-adt/interfaces-utils';
 import { AuthProviderBase } from '../auth/AuthProviderBase';
 import { throwIfAborted, untilAborted } from '../auth/attempt';
 import { misconfigured } from '../auth/configuration';
-import { readRejection } from '../auth/rejection';
+import { factsOf, readFacts, unknownAt } from '../auth/rejection';
 import { logQuietly } from '../auth/tokenRequest';
 import {
   DefaultSncLibraryLocator,
@@ -50,7 +50,7 @@ import {
   foreignLocatorRefusal,
   type GssRefusals,
   sncCause,
-  sncRefusal,
+  sncLogonRefused,
 } from './sncRefusal';
 
 export interface SncLogonProviderConfig {
@@ -296,22 +296,30 @@ export class SncLogonProvider extends AuthProviderBase {
   /**
    * A GSS code in the error is explained first — the SDK reports SNC logon
    * failures as a communication failure. Without one, a status or an RFC key
-   * that is not about the credential gets the neutral words (rule 5).
+   * that is not about the credential gets the neutral words (rule 5); "SNC
+   * logon refused" only when the credential was refused; a rejection that
+   * cannot be told is `system-refused` `unknown`, as for every provider.
    */
   protected onRejected(rejection: IAuthRejection): AuthOutcome {
     const context = {
       secureLoginClient: this.secureLoginClient,
       explained: this.explained,
     };
-    // Typed: read directly. The `error` value itself is `unknown`, read
-    // safely by the refusal mapping, as `readRejection` reads it.
+    // Each read once, in this order: the error, its message for a GSS code
+    // (which answers first, before anything else of the error is read),
+    // then the snapshot — `key` and `codeString` (`unknown`, read safely)
+    // only when no status decides. Every answer below is built from these.
     const error = rejection.error;
     const cause = sncCause(error, context);
     if (cause) return { ok: false, refusal: cause };
-    const read = readRejection(rejection);
+    const facts = factsOf(rejection.at, rejection.status, () => error);
+    const read = readFacts(facts);
     if (read.verdict === 'not-credential') {
       return { ok: false, refusal: read.refusal };
     }
-    return { ok: false, refusal: sncRefusal(error, context) };
+    if (read.verdict === 'unknown') {
+      return { ok: false, refusal: unknownAt(facts.at) };
+    }
+    return { ok: false, refusal: sncLogonRefused(facts.rfcKey) };
   }
 }
