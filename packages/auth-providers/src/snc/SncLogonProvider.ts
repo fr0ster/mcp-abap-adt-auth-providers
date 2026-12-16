@@ -31,7 +31,7 @@ import type { ILogger } from '@mcp-abap-adt/interfaces-utils';
 import { AuthProviderBase } from '../auth/AuthProviderBase';
 import { throwIfAborted, untilAborted } from '../auth/attempt';
 import { misconfigured } from '../auth/configuration';
-import { readRejection, unknownRefusal } from '../auth/rejection';
+import { factsOf, readFacts, unknownAt } from '../auth/rejection';
 import { logQuietly } from '../auth/tokenRequest';
 import {
   DefaultSncLibraryLocator,
@@ -50,7 +50,7 @@ import {
   foreignLocatorRefusal,
   type GssRefusals,
   sncCause,
-  sncRefusal,
+  sncLogonRefused,
 } from './sncRefusal';
 
 export interface SncLogonProviderConfig {
@@ -305,18 +305,20 @@ export class SncLogonProvider extends AuthProviderBase {
       secureLoginClient: this.secureLoginClient,
       explained: this.explained,
     };
-    // Typed: read directly. The `error` value itself is `unknown`, read
-    // safely by the refusal mapping, as `readRejection` reads it.
-    const error = rejection.error;
+    // One snapshot: the rejection's fields read once, the error's `key`,
+    // `codeString` and message (`unknown`, read safely) each at most once;
+    // every answer below is built from what was read here.
+    const { at, status, error } = rejection;
+    const facts = factsOf(at, status, error);
     const cause = sncCause(error, context);
     if (cause) return { ok: false, refusal: cause };
-    const read = readRejection(rejection);
+    const read = readFacts(facts);
     if (read.verdict === 'not-credential') {
       return { ok: false, refusal: read.refusal };
     }
     if (read.verdict === 'unknown') {
-      return { ok: false, refusal: unknownRefusal(rejection) };
+      return { ok: false, refusal: unknownAt(facts.at) };
     }
-    return { ok: false, refusal: sncRefusal(error, context) };
+    return { ok: false, refusal: sncLogonRefused(facts.rfcKey) };
   }
 }

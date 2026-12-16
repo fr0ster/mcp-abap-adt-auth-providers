@@ -34,11 +34,58 @@ export type RejectionReading =
 const CREDENTIAL: RejectionReading = Object.freeze({ verdict: 'credential' });
 const UNKNOWN: RejectionReading = Object.freeze({ verdict: 'unknown' });
 
-type Moment = 'logon' | 'request';
+export type Moment = 'logon' | 'request';
+
+/**
+ * What a rejection carries, read once: the moment, the status and the RFC
+ * key. Every verdict, refusal and renewal cause is derived from this one
+ * snapshot, so a value that changes between reads (a getter on the error)
+ * cannot make the reading and what is reported of it disagree.
+ */
+export interface RejectionFacts {
+  readonly at: Moment;
+  readonly status: number | undefined;
+  readonly rfcKey: RfcKey | undefined;
+}
 
 /** The moment of a rejection; anything but a request reads as a logon, as in 5.4.2. */
 export function momentOf(rejection: IAuthRejection | undefined): Moment {
   return rejection?.at === 'request' ? 'request' : 'logon';
+}
+
+/**
+ * The RFC key of a rejection's error: the RFC SDK's `key` when it is on the
+ * allowlist, else its `codeString` when that is. For an error the system
+ * raised (an ABAP exception) `key` is the exception's name, which the
+ * allowlist may not hold (`RFC_NO_AUTHORITY`); `codeString` is the SDK's
+ * name of its return code, computed by the SDK itself. `error` is typed
+ * `unknown`: each field read once, guarded.
+ */
+function rfcKeyOf(error: unknown): RfcKey | undefined {
+  const key = readSafely(error, 'key');
+  if (isRfcKey(key)) return key;
+  const codeString = readSafely(error, 'codeString');
+  return isRfcKey(codeString) ? codeString : undefined;
+}
+
+/** The snapshot of the parts of a rejection, each already read once. */
+export function factsOf(
+  at: IAuthRejection['at'] | undefined,
+  status: number | undefined,
+  error: unknown,
+): RejectionFacts {
+  return Object.freeze({
+    at: at === 'request' ? 'request' : 'logon',
+    status,
+    rfcKey: rfcKeyOf(error),
+  });
+}
+
+/** The snapshot of a rejection: each field read once. */
+export function rejectionFacts(
+  rejection: IAuthRejection | undefined,
+): RejectionFacts {
+  return factsOf(rejection?.at, rejection?.status, rejection?.error);
 }
 
 function fromStatus(status: number, at: Moment): RejectionReading {
@@ -59,26 +106,9 @@ function fromStatus(status: number, at: Moment): RejectionReading {
   };
 }
 
-/**
- * The RFC key of a rejection's error: the RFC SDK's `key` when it is on the
- * allowlist, else its `codeString` when that is. For an error the system
- * raised (an ABAP exception) `key` is the exception's name, which the
- * allowlist may not hold (`RFC_NO_AUTHORITY`); `codeString` is the SDK's
- * name of its return code, computed by the SDK itself. `error` is typed
- * `unknown`: both fields read guarded.
- */
-export function rfcKeyOf(error: unknown): RfcKey | undefined {
-  const key = readSafely(error, 'key');
-  if (isRfcKey(key)) return key;
-  const codeString = readSafely(error, 'codeString');
-  return isRfcKey(codeString) ? codeString : undefined;
-}
-
-export function readRejection(
-  rejection: IAuthRejection | undefined,
-): RejectionReading {
-  const at = momentOf(rejection);
-  const status = rejection?.status;
+/** Rule 5's reading of a snapshot. */
+export function readFacts(facts: RejectionFacts): RejectionReading {
+  const { at, status, rfcKey } = facts;
   // The status range rule: an integer HTTP status, else none.
   if (
     status !== undefined &&
@@ -88,14 +118,13 @@ export function readRejection(
   ) {
     return fromStatus(status, at);
   }
-  const key = rfcKeyOf(rejection?.error);
-  if (key !== undefined) {
-    if (key === 'RFC_LOGON_FAILURE') return CREDENTIAL;
+  if (rfcKey !== undefined) {
+    if (rfcKey === 'RFC_LOGON_FAILURE') return CREDENTIAL;
     return {
       verdict: 'not-credential',
       refusal: authError['system-refused']({
         verdict: 'rfc-failure',
-        rfcKey: key,
+        rfcKey,
         at,
       }),
     };
@@ -103,64 +132,69 @@ export function readRejection(
   return UNKNOWN;
 }
 
+export function readRejection(
+  rejection: IAuthRejection | undefined,
+): RejectionReading {
+  return readFacts(rejectionFacts(rejection));
+}
+
 /**
  * A rejection as the cause of a renewal: rule 5's reading —
  * `not-credential` with its `system-refused` refusal, what a `stop` answers —
- * the moment, and the allowlisted status or RFC key. A reading the renewal
- * strategy receives, not a guard. Frozen: the strategy cannot change
- * what the provider reads back.
+ * the moment, and the allowlisted status or RFC key, all from one snapshot.
+ * A reading the renewal strategy receives, not a guard. Frozen: the strategy
+ * cannot change what the provider reads back.
  */
 export function rejectionCause(
   rejection: IAuthRejection | undefined,
 ): RenewalCause {
-  const read = readRejection(rejection);
-  const status = rejection?.status;
+  const facts = rejectionFacts(rejection);
+  const read = readFacts(facts);
   const checked =
-    status !== undefined && Number.isInteger(status)
-      ? httpStatus(status)
+    facts.status !== undefined && Number.isInteger(facts.status)
+      ? httpStatus(facts.status)
       : undefined;
-  const key = rfcKeyOf(rejection?.error);
   return Object.freeze({
     trigger: 'rejected',
     reading: read.verdict,
     ...(read.verdict === 'not-credential' ? { refusal: read.refusal } : {}),
-    at: momentOf(rejection),
+    at: facts.at,
     ...(checked === undefined ? {} : { status: checked }),
-    ...(key === undefined ? {} : { rfcKey: key }),
+    ...(facts.rfcKey === undefined ? {} : { rfcKey: facts.rfcKey }),
   });
+}
+
+/** The neutral refusal at a moment: `system-refused` `unknown`. */
+export function unknownAt(at: Moment): IAuthRefusal {
+  return authError['system-refused']({ verdict: 'unknown', at });
 }
 
 /** The neutral refusal for a rejection that cannot be told: `system-refused` `unknown`. */
 export function unknownRefusal(
   rejection: IAuthRejection | undefined,
 ): IAuthRefusal {
-  return authError['system-refused']({
-    verdict: 'unknown',
-    at: momentOf(rejection),
-  });
+  return unknownAt(momentOf(rejection));
 }
 
 /**
  * A provider that cannot renew: `credential-refused` naming its credential
  * and the moment when the credential was refused, the neutral
- * `system-refused` error otherwise.
+ * `system-refused` error otherwise — all from one snapshot.
  */
 export function refuseFor(
   rejection: IAuthRejection | undefined,
   credential: CredentialKind,
 ): AuthOutcome {
-  const read = readRejection(rejection);
+  const facts = rejectionFacts(rejection);
+  const read = readFacts(facts);
   if (read.verdict === 'credential') {
     return {
       ok: false,
-      refusal: authError['credential-refused']({
-        credential,
-        at: momentOf(rejection),
-      }),
+      refusal: authError['credential-refused']({ credential, at: facts.at }),
     };
   }
   if (read.verdict === 'not-credential') {
     return { ok: false, refusal: read.refusal };
   }
-  return { ok: false, refusal: unknownRefusal(rejection) };
+  return { ok: false, refusal: unknownAt(facts.at) };
 }

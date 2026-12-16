@@ -9,8 +9,8 @@
  */
 
 import { authError, isSncArch } from '@mcp-abap-adt/auth-errors';
+import type { RfcKey } from '@mcp-abap-adt/interfaces-auth';
 import { readSafely } from '../auth/knownCodes';
-import { rfcKeyOf } from '../auth/rejection';
 import type { SncLibrary } from './DefaultSncLibraryLocator';
 import type { SncArch } from './libraryArchitectures';
 
@@ -78,18 +78,16 @@ export function sncCause(
 }
 
 /**
- * A GSS cause, else "SNC logon refused" with the allowlisted SDK key
- * (`rfcKeyOf`). The provider answers it only for a rejection that refused
- * the credential; one it cannot tell is `system-refused` `unknown`.
+ * "SNC logon refused", with the allowlisted SDK key of the rejection's
+ * snapshot when there is one (`rejectionFacts`): nothing is read again. The
+ * provider answers it only for a rejection that refused the credential; one
+ * it cannot tell is `system-refused` `unknown`.
  */
-export function sncRefusal(error: unknown, context: SncContext): SncRefusal {
-  const cause = sncCause(error, context);
-  if (cause) return cause;
-  const key = rfcKeyOf(error);
+export function sncLogonRefused(rfcKey: RfcKey | undefined): SncRefusal {
   return authError.snc(
-    key === undefined
+    rfcKey === undefined
       ? { problem: 'logon-refused' }
-      : { problem: 'logon-refused', rfcKey: key },
+      : { problem: 'logon-refused', rfcKey },
   );
 }
 
