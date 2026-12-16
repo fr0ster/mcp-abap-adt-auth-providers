@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [8.0.2] - 2026-12-16
+
+### Fixed
+- An RFC logon refused for want of `S_RFC` was answered "SNC logon refused" by
+  `SncLogonProvider` (fr0ster/mcp-abap-adt#490). The RFC SDK reports it with `key`
+  `RFC_NO_AUTHORITY` — the ABAP exception's name, not on `RFC_KEYS` — and `codeString`
+  `RFC_ABAP_RUNTIME_FAILURE`, the SDK's name of its return code. The rejection's RFC key is now
+  its `key` when that is on the allowlist, else its `codeString` when that is (both read through
+  `readSafely`), for `rejected()` of every provider and for the renewal cause's `rfcKey`; such a
+  logon is `system-refused` `rfc-failure` — "the RFC logon failed (RFC_ABAP_RUNTIME_FAILURE), not
+  as a credential refusal" — and blames no credential. `RFC_LOGON_FAILURE` in either field is the
+  credential. Before, Basic, certificate and the other providers answered the same logon
+  "the logon failed (unknown error)".
+- `SncLogonProvider.rejected()` answers a rejection it cannot tell — no GSS code, no status, no
+  allowlisted RFC key — `system-refused` `unknown` ("the logon failed (unknown error)"), as every
+  other provider; `snc` `logon-refused` ("SNC logon refused") is now only a refused credential
+  (`RFC_LOGON_FAILURE`, a `401`). The GSS explanations (`A2200019`, `SNCERR_INIT`) are unchanged.
+
+### Documentation
+- README, "What `rejected()` answers" (its table included) and the SNC section: the RFC key is
+  `key`, else `codeString`; what SNC answers for a rejection it cannot tell.
+
 ## [8.0.1] - 2026-11-09
 
 The tests run on Node's own runner, `node:test`, with `node:assert/strict`. No published contract
